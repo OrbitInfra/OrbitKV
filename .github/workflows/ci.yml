@@ -86,7 +86,8 @@ jobs:
               if changed.returncode == 0:
                   paths = [os.fsdecode(path) for path in changed.stdout.split(b"\0") if path]
                   native = any(
-                      not (
+                      path == "python/tests/release/test_installed_peer_liveness.py"
+                      or not (
                           (path.endswith(".md") and path != "python/README.md")
                           or path.startswith("docs/")
                           or (path.startswith(("benches/", "python/tests/")) and path.endswith(".py"))
@@ -495,6 +496,39 @@ jobs:
           name: ${{ matrix.artifact }}
           path: target/wheels/*.whl
           retention-days: 1
+
+      - name: Check installed client liveness across peer replacement
+        if: matrix.python == '3.12'
+        shell: bash
+        run: |
+          helper=$(cargo test --locked --release -p orbitkv-channel --test completion_process --no-run --message-format=json |
+            jq -ers '[.[] | select(.reason == "compiler-artifact" and .target.name == "completion_process" and .profile.test) | .executable] | select(length == 1) | .[0]')
+          export ORBITKV_COMPLETION_TEST_BINARY="$helper"
+          gate="$RUNNER_TEMP/wheel-peer-liveness"
+          python -m venv "$gate/venv"
+          python_bin="$gate/venv/bin/python"
+          "$python_bin" -m pip install pytest
+          "$python_bin" -m pip install --no-deps target/wheels/*.whl
+          cp python/pyproject.toml python/tests/release/test_installed_peer_liveness.py "$gate/"
+          cd "$gate"
+          # Keep the peer socket below Linux's Unix-domain path length limit.
+          basetemp=$(mktemp -d /tmp/orbitkv-peer.XXXXXX)
+          "$python_bin" -I -m pytest --import-mode=importlib -m release_smoke \
+            test_installed_peer_liveness.py::test_installed_peer_liveness_keeps_authenticated_process_identity \
+            --basetemp="$basetemp" --junitxml=peer.xml
+          # A skipped test never writes the two real process exits.
+          cp "$(find "$basetemp" -type f -name process-exits.json)" process-exits.json
+          jq -e '. == [0, 0]' process-exits.json
+
+      - name: Upload installed peer liveness evidence
+        if: always() && matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-peer-liveness
+          path: |
+            ${{ runner.temp }}/wheel-peer-liveness/peer.xml
+            ${{ runner.temp }}/wheel-peer-liveness/process-exits.json
+          retention-days: 14
 
       - name: Check installed official engine APIs without a GPU
         if: matrix.python == '3.12'
