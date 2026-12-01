@@ -5,6 +5,29 @@ into both upstream mainlines.** OrbiTE is the sole transfer engine for cache dat
 scheduling, HBM and native P/D; OrbitKV owns cache identity, storage, discovery,
 grants and resource lifetime. This is the only execution queue.
 
+## Next product checks
+
+1. **Establish one installed cache hit.** Start with a single GPU, a dense
+   model and vLLM V1. Run the [engine restart check](single-node.md#check-behavior-and-capacity)
+   with a fresh Manager. Record the exact wheel, model revision and engine
+   version, bytes saved on the cold request, bytes restored after restarting
+   only the engine, matching greedy output and drained resources. Repeat with
+   SGLang, then with io_uring SSD and a measured SSD read. The
+   [installed verification queue](#m1-installed-verification-queue) gives the
+   wider set of engine profiles.
+2. **Verify reuse across hosts and recovery after loss.** Read the same bytes
+   from a second Manager over TCP, then read from a surviving replica after
+   the original source leaves. Record payload integrity and grant accounting
+   at both ends. Permanent requester loss remains open until the source can
+   prove native transfers have drained before returning capacity.
+   See the [cluster fault controls](fault-qualification.md).
+3. **Optimize the transfers those runs exercise.** Capture tier hits, TTFT and
+   tail latency in serving runs. Use OrbiTE transport benchmarks to isolate a
+   measured cost in GPU copies, vectored SSD reads or peer transfers. Transport
+   changes keep their own correctness and resource gates.
+
+## Implementation status
+
 M2 coordinated SSD watermarks are implemented. M3 discovery now applies the
 [placement lookup contract](distributed-cache.md#placement-lookup-contract) to
 the Manager's existing catalog. Complete coverage requires matching membership
@@ -307,15 +330,14 @@ requirements. Publication needs maintainer approval; the sole distribution is
 `orbitkv`, and Rust crates remain unpublished. Before release, consume OrbiTE's
 crates.io release and record resolved provenance.
 
-The first candidate is `0.1.0-beta.1` (`0.1.0b1` on PyPI). It pins OrbiTE's
-exact crates.io beta and lock checksum; release wheels are rebuilt against that
-registry artifact. The beta carries the current installed-profile limits; it is
-not the hardware-qualified 0.1.0 gate. See
-[candidate and publication steps](releases.md#validate-before-publishing).
+The [first beta](https://pypi.org/project/orbitkv/0.1.0b1/) shipped as
+`0.1.0-beta.1` (`0.1.0b1` on PyPI) with the exact OrbiTE crates.io beta
+and lock checksum. Hardware qualification for 0.1.0 remains open. See the
+[release history and candidate steps](releases.md).
 
 **CPU now:** wheel contents/loader checks, upstream interface/registration tests,
 source-only suites, docs and reproducible manifests. These do not authorize
-publication. **Hardware after M3:** one installed-artifact batch comparing native
+publication. **Full release comparison after M3:** one installed-artifact batch comparing native
 caching, OrbitKV and compatible LMCache profiles with matched inputs/budgets,
 byte/output, fault, restart and drain controls. Record TTFT, tails, throughput
 and limits; do not inherit TENT results. Qualify the release candidate on claimed

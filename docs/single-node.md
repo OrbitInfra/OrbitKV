@@ -10,38 +10,34 @@ hardware re-qualification before any support or performance claim.
 ## Prerequisites
 
 - A Linux host with an NVIDIA GPU, a compatible CUDA 13 toolkit/driver and enough
-  GPU memory for the model. Follow the [build/runtime requirements](releases.md#packages);
-  install Rust, uv 0.13.7 or newer, and the native build prerequisites listed there before building.
-- Python 3.11 with shared `libpython`, used for both engine environments below.
+  GPU memory for the model. The published wheels require glibc 2.34 or later on
+  x86-64, or 2.39 or later on AArch64. See the [runtime requirements](releases.md#packages).
+- Python 3.11 with shared `libpython` and uv 0.13.7 or newer for the commands below.
 - An immutable local dense model compatible with the [selected release](compatibility.md#official-engine-releases),
   such as the [Qwen3-8B recipe](models.md). These profiles remain **unqualified on OrbiTE**.
 - Client and Manager on the same host and UID, with shared socket/process visibility.
   The example Manager uses `--pool-size 8gb`; adjust it to your host-memory budget.
 
-Use the repository root as your working directory. Replace the model path and,
-after building, the wheel path below. Set these in each terminal used by the recipe:
+Use the same working directory in each terminal and set the immutable model path:
 
 ```bash
 export ORBITKV_MODEL=/absolute/path/to/immutable-model
-export ORBITKV_WHEEL=/absolute/path/to/the-built-wheel.whl
 ```
 
 ## Install and start the common manager
 
-Version 0.1.0b1 is not yet published. Build the complete wheel from the repository
-root; this example selects Python 3.11 and CUDA 13:
+The engine commands below install the [published beta](https://pypi.org/project/orbitkv/0.1.0b1/).
+The wheel contains the native client and the Manager. Install the same build in
+both environments if you run them separately.
+
+To test changes since the beta, build a wheel from the target checkout with the
+[native build prerequisites](releases.md#packages). In the installation terminal,
+select the resulting file explicitly:
 
 ```bash
-PYO3_PYTHON=python3.11 ./scripts/build-wheel.sh --release
+PYO3_PYTHON=python3.11 ./scripts/build-wheel.sh --release --locked
+export ORBITKV_PACKAGE=/absolute/path/to/target/wheels/the-built-wheel.whl
 ```
-
-CUDA 13 is the default and only release runtime. Select the newly built wheel
-in `target/wheels` explicitly and use its absolute path in the installation commands
-below. A complete wheel includes the Manager and extension with OrbiTE linked in;
-`maturin build` alone does not stage all of them. The Manager also needs compatible
-PyTorch/CUDA 13 and a compatible driver; see [runtime requirements](releases.md#packages).
-It does not load
-model weights. Install the same OrbitKV build in client and Manager environments.
 
 After creating an engine environment below, start one Manager from that environment:
 
@@ -66,8 +62,9 @@ orbitkv-cache-manager \
 
 The default SSD backend uses engine-owned io_uring and CUDA staging. Explicit
 `--ssd-backend cufile` selects native-only GDS in the engine; it needs no separate service. Native GDS has separate
-hardware requirements and remains unqualified. The SSD file is truncated on Manager
-startup; it is not durable across Manager restarts. See [GPU storage](gds.md).
+hardware requirements and remains unqualified. With the command above, the SSD
+file is truncated on Manager startup. For recovery across a Manager restart,
+see [opt-in persistence](storage-persistence.md).
 
 ## vLLM
 
@@ -80,7 +77,7 @@ Manager and keep it running during engine restarts.
 ```bash
 uv venv .venv/vllm-release --python 3.11
 uv pip install --python .venv/vllm-release/bin/python 'vllm==0.33.0' --torch-backend=cu130
-uv pip install --python .venv/vllm-release/bin/python "$ORBITKV_WHEEL"
+uv pip install --python .venv/vllm-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0b1}"
 ```
 
 Start the Manager in its own terminal:
@@ -122,7 +119,7 @@ import json
 import os
 print(json.dumps({"model": os.environ["ORBITKV_MODEL"],
                   "prompt": "A cache retains a repeated document. " * 128 + "Summarize it.",
-                  "max_tokens": 8, "temperature": 0}))
+                  "max_tokens": 8, "temperature": 0, "return_token_ids": True}))
 PY
 ```
 
@@ -144,7 +141,7 @@ Use a separate environment, with no other engine occupying the GPU:
 ```bash
 uv venv .venv/sglang-release --python 3.11
 uv pip install --python .venv/sglang-release/bin/python 'sglang==0.5.23' --torch-backend=cu130
-uv pip install --python .venv/sglang-release/bin/python "$ORBITKV_WHEEL"
+uv pip install --python .venv/sglang-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0b1}"
 ```
 
 If no Manager is running, start one from this environment in its own terminal:
@@ -207,9 +204,11 @@ curl --fail http://127.0.0.1:9091/metrics | grep -E '^orbitkv_(save|load)_bytes_
    to increase, then wait for submitted saves with the command below.
 2. Stop only the engine normally, keep the Manager running, and restart the
    exact same engine command with the same model, wheel and settings.
-3. Repeat the exact request. Require `orbitkv_load_bytes_total` to increase and
-   compare the greedy output with the first, cold request. Otherwise this check
-   has not established external reuse; inspect [metrics](metrics.md) and logs.
+3. Repeat the exact request. Require `orbitkv_load_bytes_total` to increase
+   from its value just before the repeat. Compare the generated token IDs with
+   the cold response (`choices[0].token_ids` on vLLM or `output_ids` on SGLang).
+   Both the IDs and decoded text must match. Use [metrics](metrics.md) and the
+   engine logs to investigate a miss or a mismatch.
 
 ```bash
 curl --fail -X POST http://127.0.0.1:9091/cache/sync

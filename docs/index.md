@@ -50,7 +50,8 @@ See the [admission limits](adapters.md#released-sglang-component-contract).
 
 (evidence-title)=
 ```{note}
-OrbitKV is unreleased. Current OrbiTE GPU, RDMA, GDS and installed profiles are
+[OrbitKV 0.1.0b1 is available on PyPI](https://pypi.org/project/orbitkv/0.1.0b1/).
+This site also documents changes on `main` since the beta. Current OrbiTE GPU, RDMA, GDS and installed profiles are
 **unqualified**. CPU/TCP and io_uring controls are CI evidence; historical TENT
 measurements do not qualify OrbiTE. Read the [evidence and methodology](performance.md)
 and [release gates](releases.md) before choosing a deployment.
