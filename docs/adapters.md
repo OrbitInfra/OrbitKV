@@ -469,8 +469,8 @@ authenticated UDS. The default path is `/tmp/orbitkv-<orbitkv.port>.sock`;
 
 `orbitkv.timeout_ms` defaults to 5,000 for hot requests/health; registration and
 unregister allow at least 120 seconds for CUDA setup/drain. `spin_iterations`
-defaults to 64. Matching bootstrap **7**, ABI **12**, schema **10** and lifecycle
-**13** are required; upgrade clients and Manager together.
+defaults to 64. Upgrade clients and Manager together so their
+[transport protocol versions](transport.md#bootstrap-registration-and-versions) match.
 
 Client-local CUDA ordinals resolve through full GPU UUIDs to Manager-visible
 devices. Native owners retain that route and NUMA placement. Ordinal equality
