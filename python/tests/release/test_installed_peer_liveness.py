@@ -8,6 +8,7 @@ with the final installed wheel. No CUDA operation or Manager is started.
 import json
 import os
 import subprocess
+import sysconfig
 import time
 from pathlib import Path
 
@@ -18,9 +19,12 @@ pytestmark = [pytest.mark.integration, pytest.mark.release_smoke]
 
 def test_installed_peer_liveness_keeps_authenticated_process_identity(tmp_path):
     import orbitkv
+    import orbitkv.orbitkv as native
 
-    package = Path(orbitkv.__file__).resolve()
-    assert "site-packages" in package.parts, f"installed artifact required: {package}"
+    site = Path(sysconfig.get_path("platlib")).resolve()
+    for module in (orbitkv, native):
+        path = Path(module.__file__).resolve()
+        assert path.is_relative_to(site), f"installed artifact required: {path}"
     executable = Path(os.environ["ORBITKV_COMPLETION_TEST_BINARY"]).resolve(strict=True)
     directory = tmp_path / "peer"
     directory.mkdir()

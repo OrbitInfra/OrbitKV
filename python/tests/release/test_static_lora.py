@@ -13,6 +13,7 @@ import requests
 from tests.support.cache_manager import evict_dram_after_ssd_writes, find_available_port
 from tests.support.installed_artifacts import isolated_environment
 from tests.support.installed_serving import (
+    OUTPUT_TOKENS,
     cached_tokens,
     compare_output,
     engine_command,
@@ -122,7 +123,11 @@ def test_static_adapters_keep_native_hits_and_separate_changed_contents(engine, 
     def generate(phase, adapter):
         body = {
             "input_ids": prompt,
-            "sampling_params": {"temperature": 0, "max_new_tokens": 8, "ignore_eos": True},
+            "sampling_params": {
+                "temperature": 0,
+                "max_new_tokens": OUTPUT_TOKENS,
+                "ignore_eos": True,
+            },
             "return_logprob": True,
         }
         path = "/generate"
@@ -131,7 +136,8 @@ def test_static_adapters_keep_native_hits_and_separate_changed_contents(engine, 
             body = {
                 "model": adapter or model,
                 "prompt": prompt,
-                "max_tokens": 8,
+                "max_tokens": OUTPUT_TOKENS,
+                "return_token_ids": True,
                 "temperature": 0,
                 "ignore_eos": True,
                 "logprobs": 1,

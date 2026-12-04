@@ -16,17 +16,30 @@ import requests
 from tests.support.cache_manager import find_available_port
 from tests.support.metrics import fetch_orbitkv_metrics
 
-DRAIN_GAUGES = (
+OUTPUT_TOKENS = 8
+# core_metrics() exports these even on an idle beta.1 Manager.
+REQUIRED_DRAIN_GAUGES = (
     "orbitkv_query_reserved_bytes",
+    "orbitkv_inflight_bytes",
+    "orbitkv_transfer_lock_active",
+    "orbitkv_transfer_reserved_bytes",
+    "orbitkv_transfer_completion_outstanding",
+    "orbitkv_ssd_write_queue_pending",
+    "orbitkv_ssd_write_inflight",
+    "orbitkv_ssd_prefetch_inflight",
+    "orbitkv_ssd_read_pinned_bytes",
+    "orbitkv_save_active_operations",
+    "orbitkv_save_active_metadata_bytes",
+    "orbitkv_save_active_logical_bytes",
+    "orbitkv_save_retained_operations",
+)
+OPTIONAL_DRAIN_GAUGES = (
     "orbitkv_query_control_interests",
     "orbitkv_shard_query_active",
     "orbitkv_shard_query_holds",
-    "orbitkv_inflight_bytes",
-    "orbitkv_ssd_write_inflight",
-    "orbitkv_ssd_write_queue_pending",
-    "orbitkv_ssd_prefetch_inflight",
-    "orbitkv_ssd_read_pinned_bytes",
     "orbitkv_ssd_gpu_staging_bytes",
+    "orbitkv_ssd_cufile_inflight_batches",
+    "orbitkv_storage_codec_reserved_bytes",
 )
 
 
@@ -118,10 +131,10 @@ def service(command, url, env, directory, name):
 
 def wait_for_drain(http_port: int) -> dict[str, float]:
     deadline = time.monotonic() + 30
-    required = {"orbitkv_query_reserved_bytes"}
+    required = set(REQUIRED_DRAIN_GAUGES)
     while True:
         metrics = fetch_orbitkv_metrics(http_port)
-        required.update(name for name in DRAIN_GAUGES if name in metrics)
+        required.update(name for name in OPTIONAL_DRAIN_GAUGES if name in metrics)
         missing = required.difference(metrics)
         assert not missing, f"Missing resource-drain gauges: {sorted(missing)}"
         assert all(math.isfinite(metrics[name]) and metrics[name] >= 0 for name in required), (
@@ -317,7 +330,8 @@ def complete(engine, url, model, prompt):
         body = {
             "model": model,
             "prompt": prompt,
-            "max_tokens": 8,
+            "max_tokens": OUTPUT_TOKENS,
+            "return_token_ids": True,
             "temperature": 0,
             "ignore_eos": True,
             "logprobs": 1,
@@ -326,7 +340,11 @@ def complete(engine, url, model, prompt):
         path = "/generate"
         body = {
             "input_ids": prompt,
-            "sampling_params": {"temperature": 0, "max_new_tokens": 8, "ignore_eos": True},
+            "sampling_params": {
+                "temperature": 0,
+                "max_new_tokens": OUTPUT_TOKENS,
+                "ignore_eos": True,
+            },
             "return_logprob": True,
         }
     response = requests.post(f"{url}{path}", json=body, timeout=90)
@@ -342,11 +360,17 @@ def cached_tokens(engine, result):
 
 def compare_output(engine, actual, expected):
     if engine == "vllm":
-        assert actual["choices"][0]["text"] == expected["choices"][0]["text"]
-        assert (
-            actual["choices"][0]["logprobs"]["tokens"]
-            == expected["choices"][0]["logprobs"]["tokens"]
-        )
+        actual, expected = actual["choices"][0], expected["choices"][0]
+        assert actual["logprobs"]["tokens"] == expected["logprobs"]["tokens"]
+        key = "token_ids"
     else:
-        assert actual["text"] == expected["text"]
-        assert actual["output_ids"] == expected["output_ids"]
+        key = "output_ids"
+    assert actual["text"] == expected["text"]
+    for response in (actual, expected):
+        ids = response.get(key)
+        assert (
+            isinstance(ids, list)
+            and len(ids) == OUTPUT_TOKENS
+            and all(type(token) is int and token >= 0 for token in ids)
+        ), f"Invalid {engine} generated token IDs: {ids!r}"
+    assert actual[key] == expected[key], f"{engine} generated token IDs differ"

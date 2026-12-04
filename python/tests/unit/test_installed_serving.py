@@ -63,16 +63,16 @@ def test_unexpected_exit_retained_without_masking_body_failure(monkeypatch, tmp_
     assert not cleanup["remaining_processes"] and not cleanup["forced_kill"]
 
 
-@pytest.mark.parametrize("corruption", ["unrelated", "missing_previous", "nonfinite", "negative"])
+@pytest.mark.parametrize(
+    "corruption", ["missing_required", "missing_previous", "nonfinite", "negative"]
+)
 def test_drain_rejects_invalid_or_disappearing_gauges(monkeypatch, corruption):
-    snapshots = [
-        {"orbitkv_query_reserved_bytes": 0, "orbitkv_ssd_read_pinned_bytes": 4096},
-        {"orbitkv_query_reserved_bytes": 0, "orbitkv_ssd_read_pinned_bytes": 0},
-    ]
-    if corruption == "unrelated":
-        snapshots = [{"unrelated_metric": 0}]
+    idle = dict.fromkeys(installed_serving.REQUIRED_DRAIN_GAUGES, 0)
+    snapshots = [{**idle, "orbitkv_ssd_cufile_inflight_batches": pending} for pending in (1, 0)]
+    if corruption == "missing_required":
+        del snapshots[0]["orbitkv_save_retained_operations"]
     elif corruption == "missing_previous":
-        snapshots[1].pop("orbitkv_ssd_read_pinned_bytes")
+        del snapshots[1]["orbitkv_ssd_cufile_inflight_batches"]
     elif corruption == "nonfinite":
         snapshots[0]["orbitkv_query_reserved_bytes"] = float("nan")
     else:
@@ -84,15 +84,22 @@ def test_drain_rejects_invalid_or_disappearing_gauges(monkeypatch, corruption):
         installed_serving.wait_for_drain(1)
 
 
-def test_drain_preserves_lazy_unused_route_metrics(monkeypatch):
+def test_drain_waits_for_peer_and_save_owners_without_unused_route_metrics(monkeypatch):
+    idle = dict.fromkeys(installed_serving.REQUIRED_DRAIN_GAUGES, 0)
+    retained = {
+        "orbitkv_transfer_reserved_bytes": 4096,
+        "orbitkv_transfer_completion_outstanding": 1,
+        "orbitkv_save_active_operations": 1,
+    }
     snapshots = [
-        {"orbitkv_query_reserved_bytes": 0, "orbitkv_inflight_bytes": 4096},
-        {"orbitkv_query_reserved_bytes": 0, "orbitkv_inflight_bytes": 0},
+        {**idle, **retained},
+        *({**idle, name: value} for name, value in retained.items()),
+        idle,
     ]
     values = iter(snapshots)
     monkeypatch.setattr(installed_serving, "fetch_orbitkv_metrics", lambda _: next(values))
     monkeypatch.setattr(installed_serving.time, "sleep", lambda _: None)
-    assert installed_serving.wait_for_drain(1) == snapshots[-1]
+    assert installed_serving.wait_for_drain(1) is idle
 
 
 @pytest.mark.parametrize(
@@ -122,3 +129,38 @@ def test_native_decode_graph_rejects_corrupt_counters(engine, value):
     )
     with pytest.raises(AssertionError, match="Invalid native graph count"):
         installed_serving.native_runtime_graph_count(engine, text)
+
+
+@pytest.mark.parametrize("engine", ["vllm", "sglang"])
+def test_compare_installed_output_requires_exact_generated_token_ids(monkeypatch, engine):
+    token_ids = list(range(8))
+    choices = [{"text": "same", "logprobs": {"tokens": ["same"] * 8}, "token_ids": token_ids}]
+    baseline = (
+        {"choices": choices} if engine == "vllm" else {"text": "same", "output_ids": token_ids}
+    )
+    observed = []
+
+    def respond(url, *, json, timeout):
+        observed.append(json)
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: baseline)
+
+    monkeypatch.setattr(installed_serving.requests, "post", respond)
+    installed_serving.compare_output(
+        engine, installed_serving.complete(engine, "http://engine", "model", [1]), baseline
+    )
+    if engine == "vllm":
+        assert observed[0]["return_token_ids"] is True
+        assert observed[0]["max_tokens"] == len(token_ids)
+    else:
+        assert observed[0]["sampling_params"]["max_new_tokens"] == len(token_ids)
+
+    def output(ids):
+        if engine == "vllm":
+            return {"choices": [{**choices[0], "token_ids": ids}]}
+        return {"text": baseline["text"], "output_ids": ids}
+
+    with pytest.raises(AssertionError, match="token IDs differ"):
+        installed_serving.compare_output(engine, output([*token_ids[:-1], 19]), baseline)
+    for ids in (None, [], token_ids[:-1], [False, *token_ids[1:]], [-1, *token_ids[1:]]):
+        with pytest.raises(AssertionError, match="generated token IDs"):
+            installed_serving.compare_output(engine, output(ids), output(ids))
