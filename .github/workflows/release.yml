@@ -59,8 +59,7 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          # Explicitly select glog's headers over the runner's LLVM libunwind variant.
-          bash .github/scripts/retry-install.sh apt-get install -y libunwind-dev libibverbs-dev librdmacm-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libgoogle-glog-dev libgflags-dev libcurl4-openssl-dev ninja-build libcli11-dev liburing-dev libboost-dev patchelf
+          bash .github/scripts/retry-install.sh apt-get install -y clang libclang-dev pkg-config patchelf
 
       - name: Install protocol compiler
         run: bash scripts/install-protoc.sh
@@ -112,21 +111,7 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          bash .github/scripts/retry-install.sh apt-get install -y \
-            libibverbs-dev \
-            librdmacm-dev \
-            libnuma-dev \
-            libyaml-cpp-dev \
-            libjsoncpp-dev \
-            libgoogle-glog-dev \
-            libgflags-dev \
-            libcurl4-openssl-dev \
-            ninja-build \
-            libcli11-dev \
-            liburing-dev \
-            libboost-dev \
-            patchelf \
-            pkg-config
+          bash .github/scripts/retry-install.sh apt-get install -y clang libclang-dev pkg-config patchelf
 
       - name: Install protocol compiler
         run: bash scripts/install-protoc.sh

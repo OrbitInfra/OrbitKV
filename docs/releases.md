@@ -227,7 +227,10 @@ there is no identity alias. Full/SWA identity is unchanged. The native
 per-rank MLA storage remains available. Installed GPU gates are unqualified.
 
 From the repository root, select a Python interpreter with shared `libpython`
-(required by the embedded Manager) and use a CUDA 13 toolkit:
+(required by the embedded Manager) and use a CUDA 13 toolkit. On Ubuntu the
+release builds install `clang`, `libclang-dev`, `pkg-config` and `patchelf`
+alongside the Rust, Python and protobuf tools described below. The optional
+RDMA build also needs the verbs headers from `libibverbs-dev`.
 
 ```bash
 PYO3_PYTHON=/absolute/path/to/python3.11 \

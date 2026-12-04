@@ -94,10 +94,9 @@ start boundaries and cannot select against each other merely because targets mat
 
 ## Shared grant protocol
 
-Matching clients and Managers use bootstrap **7**, channel ABI **12**, lifecycle
-**13**, cache schema **10** and shared-grant schema **5**. See
-[transport versions](transport.md#bootstrap-registration-and-versions) for FDs and
-registration. Lifecycle 13 carries no selected-engine field.
+Client and Manager builds must agree on the shared-grant schema and channel
+lifecycle. The [transport protocol](transport.md#bootstrap-registration-and-versions)
+lists the current versions and describes the file descriptors exchanged at registration.
 
 | Transition | Writer | Meaning |
 | --- | --- | --- |

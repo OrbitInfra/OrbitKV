@@ -9,20 +9,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
     curl \
     git \
-    libcli11-dev \
-    liburing-dev \
-    libssl-dev \
+    libclang-dev \
     pkg-config \
     protobuf-compiler \
     python3-dev \
     python3-pip \
  && rm -rf /var/lib/apt/lists/*
 
-# Install Rust toolchain and maturin for wheel build
-RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain stable \
- && . "$HOME/.cargo/env" \
- && rustup component add clippy rustfmt \
- && python3 -m pip install --no-cache-dir maturin
+# Cargo selects the compiler pinned in rust-toolchain.toml after the checkout is copied.
+RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --default-toolchain none \
+ && python3 -m pip install --no-cache-dir maturin 'auditwheel==6.8.2' 'patchelf>=0.14.5' wheel
 
 ENV PATH="/root/.cargo/bin:${PATH}"
 

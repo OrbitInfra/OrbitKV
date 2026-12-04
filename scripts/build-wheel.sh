@@ -29,17 +29,16 @@ fi
 # Complete wheels always include CUDA 13 and OrbiTE; callers may add Cargo features.
 EXTRA_ARGS=(--features cuda-13 "$@")
 
-echo "==> Building binaries ($PROFILE mode)..."
+echo "==> Building Manager ($PROFILE mode)..."
 cd "$PROJECT_ROOT"
 cargo build "${RELEASE_ARGS[@]}" "${EXTRA_ARGS[@]}" -p orbitkv-py --bin orbitkv-cache-manager-py
 
-echo "==> Copying binaries to Python package..."
-for bin in orbitkv-cache-manager-py; do
-    install -m 755 "$PROJECT_ROOT/target/$PROFILE/$bin" "$PYTHON_DIR/orbitkv/$bin"
-    if [[ "$PROFILE" == "release" ]]; then
-        strip --strip-unneeded "$PYTHON_DIR/orbitkv/$bin"
-    fi
-done
+echo "==> Staging Manager in Python package..."
+MANAGER="$PYTHON_DIR/orbitkv/orbitkv-cache-manager-py"
+install -m 755 "$PROJECT_ROOT/target/$PROFILE/orbitkv-cache-manager-py" "$MANAGER"
+if [[ "$PROFILE" == "release" ]]; then
+    strip --strip-unneeded "$MANAGER"
+fi
 
 echo "==> Building Python wheel with maturin..."
 cd "$PYTHON_DIR"
