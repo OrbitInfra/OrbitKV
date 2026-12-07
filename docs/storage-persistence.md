@@ -394,6 +394,13 @@ requester exit, etcd lease expiry, address reuse and the source's timeout sweep.
 The restarted requester reads a different block with a fresh ticket. Its release
 leaves the old grant charged. The gate also checks the empty accounting of a
 new source process after the original source shuts down.
+
+The in-flight TCP READ case stops the preferred source after the requester has
+opened its segment. It waits for a complete READ frame in the source TCP
+receive queue, kills the requester, then resumes the source. The old ticket
+and its byte charge survive requester lease expiry. A replacement at the same
+address hits the preferred source's byte budget, reads the same block from
+the alternate source, and releases that grant. The old charge stays in place.
 A separate case holds a READ at the preferred source, leaving too little of
 its transfer budget to stage a second SSD block. Both sources advertise that
 second block. The requester observes
@@ -405,7 +412,7 @@ Each includes `handoff.json`, `expired-owner-handoff.json`,
 `control-bind-failure.json`, `live-reclaim-authorized-read.json`,
 `grpc-release-retry.json`, `grpc-release-ack-loss.json`,
 `grpc-release-ack-loss-restart.json`, `grpc-requester-restart-before-release.json`
-and `peer-source-budget-fallback.json`.
+`requester-exit-during-tcp-read.json` and `peer-source-budget-fallback.json`.
 
 To run the cases with the same test-hooks binary and host-registration shim as
 the persistent SSD gate, choose an existing scratch directory for `MOUNT` and

@@ -205,6 +205,15 @@ def cold_placements(observer, router, hashes, expected):
     return observer.wait(current)
 
 
+def wait_stopped(manager):
+    def stopped():
+        pid, status = os.waitpid(manager.process.pid, os.WUNTRACED | os.WNOHANG)
+        return status if pid == manager.process.pid else None
+
+    status = manager.wait(stopped)
+    assert os.WIFSTOPPED(status) and os.WSTOPSIG(status) == signal.SIGSTOP
+
+
 def handoff(gate, path, endpoint, node, router, *, expire=False):
     storage = {}
     shard = path
@@ -248,12 +257,7 @@ def handoff(gate, path, endpoint, node, router, *, expire=False):
         assert writer["owner"] == old
         source.process.send_signal(signal.SIGSTOP)
 
-        def stopped():
-            pid, status = os.waitpid(source.process.pid, os.WUNTRACED | os.WNOHANG)
-            return status if pid == source.process.pid else None
-
-        status = source.wait(stopped)
-        assert os.WIFSTOPPED(status) and os.WSTOPSIG(status) == signal.SIGSTOP
+        wait_stopped(source)
         observer.wait(lambda: member(endpoint, "writer") is None)
         assert member(endpoint, "requester")["owner"]["incarnation"] == requester
         placements([[], []])
@@ -982,18 +986,174 @@ def release_during_grpc_outage(gate, path, endpoint, node, router, case):
         source.close()
 
 
-def peer_source_budget_fallback(gate, path, endpoint, node, router):
-    # SSD staging also reserves a 512-byte pool allocation for the file tail.
-    # The two payload allocations retain 1536 bytes after staging completes.
-    budget = 2048
+def budget_sources(node, path, endpoint, budget, prefix):
     peers = []
-    for name in ("budget-source-a", "budget-source-b"):
+    for suffix in ("a", "b"):
+        name = f"{prefix}-{suffix}"
         source = node(name, path.parent / name, capacity=16384, transfer_budget=budget)
         peers.append((member(endpoint, name)["owner"], source))
     # Equal one-key prefixes are ordered by CacheOwner (endpoint first).
     peers.sort(key=lambda pair: pair[0]["endpoint"])
     owners = [owner for owner, _ in peers]
-    preferred, alternate = [source for _, source in peers]
+    return owners, [source for _, source in peers]
+
+
+def pending_tcp_read(reader, endpoint):
+    # Pair both ends of the same connection. The requester has completed Describe
+    # and can only send payload READs on this endpoint while the source is stopped.
+    port = endpoint.rsplit(":", 1)[1]
+    sockets = subprocess.check_output(
+        ["ss", "-Hntp", f"( sport = :{port} or dport = :{port} )"],
+        text=True,
+    )
+    rows = [line.split(None, 5) for line in sockets.splitlines()]
+    clients = {
+        row[3]
+        for row in rows
+        if len(row) == 6
+        and row[0] == "ESTAB"
+        and row[4] == endpoint
+        and f"pid={reader.process.pid}," in row[5]
+        and int(row[1]) == 0
+    }
+    for state, recv, _, local, remote, *_ in rows:
+        # The pinned OrbiTE TCP request header is 52 bytes. A bare connection
+        # or the earlier Describe does not establish that a READ was issued.
+        if (
+            state == "ESTAB"
+            and local == endpoint
+            and remote in clients
+            and int(recv) >= 52
+        ):
+            return {
+                "source": local,
+                "requester": remote,
+                "source_queued_bytes": int(recv),
+            }
+    return None
+
+
+def requester_exit_during_tcp_read(gate, path, endpoint, node, router):
+    budget = 2048
+    owners, (preferred, alternate) = budget_sources(
+        node, path, endpoint, budget, "inflight-source"
+    )
+    records = [s.call("write", id=1) for s in (preferred, alternate)]
+    assert (
+        all(r["present"] for r in records) and records[0]["hash"] == records[1]["hash"]
+    )
+    hashes = [records[0]["hash"]]
+    slots = preferred.read(1)["slots"]
+    assert alternate.read(1)["slots"] == slots
+    point = "peer_read_before_submit"
+    reader = node("inflight-reader", path, pauses=(point,))
+    cold_placements(reader, router, hashes, [owners])
+    old = member(endpoint, "inflight-reader")
+    active = "orbitkv_transfer_lock_active"
+    reserved = "orbitkv_transfer_reserved_bytes"
+    outstanding = "orbitkv_transfer_completion_outstanding"
+    fetched = "orbitkv_remote_fetch_bytes_total"
+    rejected = "orbitkv_transfer_lock_rejections_total"
+    reader.send("peer_read", id=1)
+    reader.reached(point)
+    held = transfer_charges(preferred, reader)
+    pinned = {active: 1, reserved: 1536}
+    assert held == {**pinned, outstanding: 1}
+    assert (
+        transfer_metrics(preferred, rejected, label='reason="bytes"').get(rejected, 0)
+        == 0
+    )
+    (payload_endpoint,) = re.findall(
+        r"OrbiTE peer payload initialized: orbite\+tcp://(127\.0\.0\.1:\d+)",
+        preferred.log_path.read_text(),
+    )
+    assert pending_tcp_read(reader, payload_endpoint) is None
+    preferred.process.send_signal(signal.SIGSTOP)
+    try:
+        wait_stopped(preferred)
+        reader.release(point)
+        wire = reader.wait(
+            lambda: pending_tcp_read(reader, payload_endpoint), timeout=5
+        )
+        assert transfer_metrics(reader, fetched).get(fetched, 0) == 0
+        reader.close(kill=True)
+    finally:
+        preferred.process.send_signal(signal.SIGCONT)
+
+    after_exit = transfer_metrics(preferred, active, reserved)
+    assert after_exit == pinned
+    preferred.wait(lambda: member(endpoint, "inflight-reader") is None)
+    after_expiry = transfer_metrics(preferred, active, reserved)
+    assert after_expiry == pinned and source_releases(preferred) == []
+    fresh = node(
+        "inflight-reader",
+        path,
+        address=reader.address,
+        pauses=("peer_read_authorized",),
+    )
+    new = member(endpoint, "inflight-reader")
+    assert old["owner"]["endpoint"] == new["owner"]["endpoint"] == reader.address
+    assert (
+        old["owner"]["incarnation"] != new["owner"]["incarnation"]
+        and old["epoch"] < new["epoch"]
+    )
+    cold_placements(fresh, router, hashes, [owners])
+    fresh.send("peer_read", id=1)
+    fresh.reached("peer_read_authorized")
+    both = transfer_charges(alternate, fresh)
+    assert both == held and transfer_metrics(preferred, active, reserved) == pinned
+    rejections = transfer_metrics(preferred, rejected, label='reason="bytes"')
+    assert rejections == {rejected: 1}
+    fresh.release("peer_read_authorized")
+    result = fresh.reply()
+    assert result["present"] and result["slots"] == slots
+    idle = {active: 0, reserved: 0, outstanding: 0}
+    fresh.wait(lambda: transfer_charges(alternate, fresh) == idle)
+    final = transfer_metrics(preferred, active, reserved)
+    assert final == pinned
+    assert all(r["released_blocks"] == 0 for r in source_releases(preferred))
+    releases = source_releases(alternate)
+    assert sum(r["released_blocks"] for r in releases) == 1
+    delivered = transfer_metrics(fresh, fetched)
+    assert delivered == {fetched: sum(len(slot["bytes"]) for slot in slots)}
+    (gate.artifacts / "requester-exit-during-tcp-read.json").write_text(
+        json.dumps(
+            {
+                "requester": old,
+                "replacement": new,
+                "requester_exit_code": reader.process.returncode,
+                "preferred": owners[0],
+                "alternate": owners[1],
+                "tcp_read": wire,
+                "authorized": held,
+                "budget_bytes_per_source": budget,
+                "after_exit": after_exit,
+                "after_expiry": after_expiry,
+                "preferred_byte_rejections": rejections,
+                "alternate_authorized": both,
+                "alternate_after_read": transfer_charges(alternate, fresh),
+                "preferred_after_read": final,
+                "alternate_releases": releases,
+                "fetched": delivered,
+                "slot_sha256": [
+                    hashlib.sha256(bytes(slot["bytes"])).hexdigest()
+                    for slot in result["slots"]
+                ],
+            },
+            indent=2,
+        )
+    )
+    for manager in (fresh, alternate, preferred):
+        manager.close()
+
+
+def peer_source_budget_fallback(gate, path, endpoint, node, router):
+    # SSD staging also reserves a 512-byte pool allocation for the file tail.
+    # The two payload allocations retain 1536 bytes after staging completes.
+    budget = 2048
+    owners, (preferred, alternate) = budget_sources(
+        node, path, endpoint, budget, "budget-source"
+    )
     point = "peer_read_authorized"
     holder = node("budget-holder", path.parent / "holder", pauses=(point,))
     probe = node("budget-probe", path.parent / "probe", pauses=(point,))
@@ -1169,6 +1329,12 @@ def main():
                         gate, path, endpoint, node, router, case
                     ),
                 )
+            gate.case(
+                "requester-exit-during-tcp-read",
+                lambda path: requester_exit_during_tcp_read(
+                    gate, path, endpoint, node, router
+                ),
+            )
             gate.case(
                 "peer-source-budget-fallback",
                 lambda path: peer_source_budget_fallback(
