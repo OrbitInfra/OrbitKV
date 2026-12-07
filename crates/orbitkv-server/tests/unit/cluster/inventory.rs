@@ -666,6 +666,7 @@ async fn scope_change_restart_never_reuses_the_old_view_or_cursor() {
             .unwrap();
     }
     let fence = source_runtime.capture_fence().unwrap();
+    wait_for(|| first.runtime.member(fence.source_incarnation).is_some()).await;
     first
         .runtime
         .await_fence(
@@ -697,6 +698,7 @@ async fn scope_change_restart_never_reuses_the_old_view_or_cursor() {
     .await;
     assert_ne!(second.cluster.view.owner().incarnation, old_incarnation);
     assert_ne!(second.index.scope().digest(), old_scope);
+    wait_for(|| second.runtime.member(fence.source_incarnation).is_some()).await;
     second
         .runtime
         .await_fence(
