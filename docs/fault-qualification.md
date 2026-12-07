@@ -614,7 +614,10 @@ completion cannot release a new runtime’s hold. The
 [requester-restart process test](storage-persistence.md#exclusive-handoff-after-owner-loss)
 checks that old pins stay charged after the requester's lease expires and the
 source marks its ticket overdue. The replacement requester reads and releases
-its own grant. Reclaiming pins online after permanent requester loss requires a
+its own grant. The in-flight TCP case also kills a requester while its READ
+frame is queued at the preferred source. After lease expiry, the replacement
+reads identical bytes from the alternate source and releases its grant.
+Reclaiming pins online after permanent requester loss requires a
 transport revocation or drain receipt. Without a matching release, these pins
 stay charged for the lifetime of the source Manager. Real partitions,
 multi-rank replicas and metadata HA remain separate gates; historical results do not qualify the current OrbiTE path.

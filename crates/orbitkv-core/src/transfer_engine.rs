@@ -335,6 +335,8 @@ impl TransferEngine {
             .map(|slice| Arc::clone(&slice.allocation))
             .collect::<Vec<_>>();
         let registration = Arc::clone(self).register_pinned(&allocations, Permission::LocalOnly)?;
+        #[cfg(feature = "test-hooks")]
+        crate::test_faults::pause_blocking("peer_read_before_submit");
         // SAFETY: source grants and destination owners stay with TransferLockGuard.
         let result = unsafe {
             peer.transfer(
