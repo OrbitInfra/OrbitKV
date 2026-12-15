@@ -304,3 +304,82 @@ fn relay(mut client: TcpStream, endpoint: SocketAddr) -> io::Result<()> {
         outbound.join().unwrap()
     })
 }
+
+#[test]
+#[ignore = "explicit host-shim control or installed CUDA pinning gate"]
+fn persistent_local_pool_slab_reuses_registration_and_coexists_with_remote_read() {
+    let allocator = PinnedAllocator::new_global(64 * 1024, 1, false, None).unwrap();
+    let first = allocator
+        .allocate(NonZeroU64::new(4096).unwrap(), NumaNode::UNKNOWN)
+        .unwrap();
+    let second = allocator
+        .allocate(NonZeroU64::new(4096).unwrap(), NumaNode::UNKNOWN)
+        .unwrap();
+    let engine = Arc::new(
+        crate::peer::orbite::TransferEngine::new(
+            64 * 1024,
+            "127.0.0.1:0",
+            Transport::Tcp,
+            None,
+            #[cfg(feature = "orbite-rdma")]
+            None,
+        )
+        .unwrap(),
+    );
+
+    // First LocalOnly registration installs one persistent pool slab.
+    let reg_a = Arc::clone(&engine)
+        .register_pinned(
+            std::slice::from_ref(&first),
+            crate::transfer_engine::Permission::LocalOnly,
+        )
+        .unwrap();
+    assert_eq!(engine.local_pool_slab_count(), 1);
+    assert_eq!(engine.retained_regions(), 1);
+
+    // Second LocalOnly registration on a sibling allocation reuses the same slab.
+    let reg_b = Arc::clone(&engine)
+        .register_pinned(
+            std::slice::from_ref(&second),
+            crate::transfer_engine::Permission::LocalOnly,
+        )
+        .unwrap();
+    assert_eq!(engine.local_pool_slab_count(), 1);
+    assert_eq!(engine.retained_regions(), 1);
+    drop((reg_a, reg_b));
+    // Dropping LocalOnly registrations keeps the persistent pool slab warm.
+    assert_eq!(engine.retained_regions(), 1);
+
+    // Exporting one sub-allocation as RemoteRead shares the canonical pool
+    // HostMemory owner without RegistrationConflict and advertises only it.
+    let exported = Arc::clone(&engine)
+        .register_pinned(
+            std::slice::from_ref(&first),
+            crate::transfer_engine::Permission::RemoteRead,
+        )
+        .unwrap();
+    assert_eq!(engine.retained_regions(), 2);
+
+    let client = TransferEngine::new(EngineConfig::default()).unwrap();
+    let endpoint: SocketAddr = engine
+        .transfer_endpoint()
+        .strip_prefix("orbite+tcp://")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let epoch = engine.source_epoch().parse().unwrap();
+    let peer = client.open_segment(endpoint, epoch, TIMEOUT).unwrap();
+    assert_eq!(peer.regions().len(), 1);
+    assert_eq!(
+        peer.regions()[0].base_address(),
+        first.as_non_null().as_ptr() as usize as u64
+    );
+    assert_eq!(peer.regions()[0].len(), 4096);
+
+    drop(exported);
+    assert_eq!(engine.retained_regions(), 1);
+    client.close_requester(TIMEOUT).unwrap();
+    engine.shutdown(Instant::now() + TIMEOUT).unwrap();
+    assert_eq!(engine.local_pool_slab_count(), 0);
+    assert_eq!(engine.retained_regions(), 0);
+}

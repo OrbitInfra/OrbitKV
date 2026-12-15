@@ -432,6 +432,16 @@ impl TransferEngine {
         Ok(Box::new(local::Copies::new(self, stream, mode, device)?))
     }
 
+    #[cfg(test)]
+    pub(crate) fn local_pool_slab_count(&self) -> usize {
+        self.local_pool_slabs.lock().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_regions(&self) -> usize {
+        self.engine.stats().unwrap().retained_regions
+    }
+
     pub fn transfer_endpoint(&self) -> &str {
         #[cfg(test)]
         if let Some(control) = &self.control {
