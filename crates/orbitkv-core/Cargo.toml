@@ -50,7 +50,7 @@ orbitkv-proto = { path = "../orbitkv-proto" }
 mea.workspace = true
 # Keep the reviewed transfer-engine artifact fixed for this release.
 # scripts/check-versions.py --publication verifies its registry lock checksum.
-orbite = { version = "=0.1.0-beta.1", default-features = false, features = ["cuda", "io-uring"] }
+orbite = { version = "=0.1.0", default-features = false, features = ["cuda", "io-uring"] }
 
 [dev-dependencies]
 opentelemetry_sdk.workspace = true

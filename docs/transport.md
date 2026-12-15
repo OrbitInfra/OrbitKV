@@ -170,7 +170,7 @@ active grant. `peer_alive()` observes the original pidfd and never reconnects.
 ## Transfer engine
 
 The default build enables CUDA 13 and the exact
-[`orbite` 0.1.0-beta.1 crate](https://crates.io/crates/orbite/0.1.0-beta.1).
+[`orbite` 0.1.0 crate](https://crates.io/crates/orbite/0.1.0).
 Its registry checksum is locked; see the [release gate](releases.md#build-a-candidate).
 OrbitKV consumes its Rust API and shares `cudarc` 0.19.8. The concrete
 `TransferEngine` owns registrations, epoch-bound peer handles, file segments and

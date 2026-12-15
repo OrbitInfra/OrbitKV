@@ -5,20 +5,26 @@
 > revisions and backend (TENT where recorded); CPU/TCP and io_uring checks are CI
 > evidence, not installed GPU qualification.
 
-OrbitKV `0.1.0b1` was published on November 12, 2026, with Rust workspace
-and tag spelling `0.1.0-beta.1`. Its [published release notes](https://github.com/OrbitInfra/OrbitKV/releases/tag/v0.1.0-beta.1)
+OrbitKV `0.1.0` ships Python wheels (`orbitkv==0.1.0`, Rust crates remain private)
+pinned to `orbite = "=0.1.0"` and `orbit-rdma 0.4.0` from crates.io. Earlier
+`0.1.0b1` (`0.1.0-beta.1`) [published release notes](https://github.com/OrbitInfra/OrbitKV/releases/tag/v0.1.0-beta.1)
 and [frozen artifact contract](https://github.com/OrbitInfra/OrbitKV/blob/a2e879b9/docs/releases.md)
-remain unchanged. Breaking API and format changes remain allowed before 0.1.0.
-Changes below apply to the next pre-release; nothing new is published by this PR.
+remain unchanged.
 
-## Next pre-release (unreleased)
+## 0.1.0
 
-### OrbitRDMA 0.4.0 & OrbiTE 0-RTT slab integration
+### OrbitRDMA 0.4.0 & OrbiTE 0.1.0 integration
 
-- Upgraded `orbitkv-core` to the refactored **OrbiTE + OrbitRDMA 0.4.0** stack,
-  enabling default 0-RTT persistent slab RDMA (`RdmaSecurityMode::PersistentSlab`),
-  lock-free per-lane `CqGroup` workers, shared-read / exclusive-write DRAM range
-  leases, and bounded `io_uring` ring pooling (`MAX_POOLED_RINGS = 16`).
+- Upgraded `orbitkv-core` to the published **OrbiTE 0.1.0** (`=0.1.0`) and
+  **OrbitRDMA 0.4.0** stack, enabling default 0-RTT persistent slab RDMA
+  (`RdmaSecurityMode::PersistentSlab`), lock-free per-lane `CqGroup` workers,
+  shared-read / exclusive-write DRAM range leases, and bounded `io_uring` ring
+  pooling (`MAX_POOLED_RINGS = 16`).
+- Added persistent `LocalOnly` `PinnedMemoryPool` slab registration in
+  `TransferEngine`, eliminating per-transfer `register_host_memory` /
+  `unregister_memory` overhead across SSD `transfer_file`, peer KV READs, and
+  local GPU H2D/D2H copy windows while sharing the canonical pool `HostMemory`
+  owner with sub-range `RemoteRead` peer exports.
 - Cached warm peer descriptors in `PeerIdentity::open()` (with single-retry
   refresh on `InvalidRequest` for idempotent `READ`s), eliminating per-transfer
   blocking TCP `Describe` RPCs under lock on warm peer reads and GPU restores.

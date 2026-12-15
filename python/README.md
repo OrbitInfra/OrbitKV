@@ -7,15 +7,15 @@ and uses OrbiTE as its high-performance transfer engine.
 
 ## Installation
 
-Install the published Linux beta in a separate environment for each engine.
+Install the published Linux wheel in a separate environment for each engine.
 With Python 3.11 and a compatible NVIDIA CUDA 13 runtime, choose one command.
 
 ```sh
 # vLLM 0.33.0
-uv pip install --torch-backend=cu130 'orbitkv[vllm]==0.1.0b1'
+uv pip install --torch-backend=cu130 'orbitkv[vllm]==0.1.0'
 
 # SGLang 0.5.23 (in its own environment)
-uv pip install --torch-backend=cu130 'orbitkv[sglang]==0.1.0b1'
+uv pip install --torch-backend=cu130 'orbitkv[sglang]==0.1.0'
 ```
 
 The wheel includes the Python extension and the Manager executable.

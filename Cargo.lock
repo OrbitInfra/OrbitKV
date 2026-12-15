@@ -1862,7 +1862,8 @@ dependencies = [
 [[package]]
 name = "orbit-rdma"
 version = "0.4.0"
-source = "git+https://github.com/OrbitInfra/OrbitRDMA.git?rev=d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6#d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4aaadbf05f0b665bc30f107fbf11ec90e140f799824052157bec6e4315dfa15"
 dependencies = [
  "bindgen",
  "libc",
@@ -1872,8 +1873,9 @@ dependencies = [
 
 [[package]]
 name = "orbite"
-version = "0.1.0-beta.1"
-source = "git+https://github.com/OrbitInfra/OrbiTE.git?rev=78e773d4c2e686d841836c51033c40d6525bc922#78e773d4c2e686d841836c51033c40d6525bc922"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7297eed162a98aaecada64779aae59be3f558871d401bad91b4c6e3b2e2aa828"
 dependencies = [
  "cudarc",
  "io-uring",
@@ -1891,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-catalog"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "orbitkv-state",
@@ -1902,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-channel"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "iceoryx2",
  "libc",
@@ -1918,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-common"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "colored",
  "log",
@@ -1929,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-core"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "ahash",
  "base64",
@@ -1972,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-proto"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "orbitkv-state",
  "prost",
@@ -1984,7 +1986,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-py"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "log",
@@ -2002,7 +2004,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-server"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
@@ -2042,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "orbitkv-state"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
