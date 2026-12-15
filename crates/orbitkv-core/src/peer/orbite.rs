@@ -342,11 +342,11 @@ impl TransferEngine {
             .map_err(transfer_error)?;
         let duplicate = {
             let mut slabs = self.local_pool_slabs.lock();
-            if slabs.contains_key(&pool_id) {
-                Some(region)
-            } else {
-                slabs.insert(pool_id, region);
+            if let std::collections::hash_map::Entry::Vacant(entry) = slabs.entry(pool_id) {
+                entry.insert(region);
                 None
+            } else {
+                Some(region)
             }
         };
         if let Some(region) = duplicate {
