@@ -159,6 +159,7 @@ impl PeerIdentity {
         self: &Arc<Self>,
         deadline: Instant,
     ) -> Result<PeerOperation, TransferError> {
+        crate::transfer_engine::remaining(deadline)?;
         if !self.membership.permits_lease(&self.identity.member) {
             return Err(fenced());
         }
@@ -172,25 +173,60 @@ impl PeerIdentity {
                 "peer operation budget exhausted",
             ));
         }
-        // Grants can re-register the same source address with a fresh region
-        // key. Preserve per-restore Describe; cache the identity, not stale keys.
-        state.attempted = true;
-        state.peer = Some(Arc::new(self.backend.open_peer(
-            &self.identity.endpoint,
-            &self.identity.epoch,
-            deadline,
-        )?));
-        // A membership update can revoke authority while Describe is pending.
-        // Keep the opened handle for retirement, but admit no payload with it.
-        if !self.membership.permits_lease(&self.identity.member) {
-            return Err(fenced());
-        }
-        let peer = Arc::clone(state.peer.as_ref().ok_or_else(fenced)?);
+        // Fast path: reuse the cached RemoteSegment for this peer epoch (0-RTT
+        // Describe). OrbiTE automatically refreshes newly registered addresses
+        // within the same epoch; stale-address re-registration refreshes once
+        // on InvalidRequest during READ in PeerOperation::transfer.
+        let peer = if let Some(peer) = state.peer.as_ref() {
+            Arc::clone(peer)
+        } else {
+            state.attempted = true;
+            let opened = Arc::new(self.backend.open_peer(
+                &self.identity.endpoint,
+                &self.identity.epoch,
+                deadline,
+            )?);
+            state.peer = Some(Arc::clone(&opened));
+            // A membership update can revoke authority while Describe is pending.
+            // Keep the opened handle for retirement, but admit no payload with it.
+            if !self.membership.permits_lease(&self.identity.member) {
+                return Err(fenced());
+            }
+            opened
+        };
         self.active.fetch_add(1, Ordering::AcqRel);
         Ok(PeerOperation {
             identity: Arc::clone(self),
             peer,
         })
+    }
+
+    fn refresh(
+        &self,
+        stale: &Arc<PeerSegment>,
+        deadline: Instant,
+    ) -> Result<Arc<PeerSegment>, TransferError> {
+        crate::transfer_engine::remaining(deadline)?;
+        let mut state = self.state.lock();
+        if state.retiring || !self.membership.permits_lease(&self.identity.member) {
+            return Err(fenced());
+        }
+        if let Some(current) = state.peer.as_ref()
+            && !Arc::ptr_eq(current, stale)
+        {
+            return Ok(Arc::clone(current));
+        }
+        state.attempted = true;
+        let opened = Arc::new(self.backend.open_peer(
+            &self.identity.endpoint,
+            &self.identity.epoch,
+            deadline,
+        )?);
+        state.peer = Some(Arc::clone(&opened));
+        if !self.membership.permits_lease(&self.identity.member) {
+            return Err(fenced());
+        }
+        Ok(opened)
     }
 
     fn retire(&self) -> bool {
@@ -243,7 +279,7 @@ impl PeerOperation {
         reason = "unknown drain retains the descriptor and admission"
     )]
     pub(crate) unsafe fn transfer(
-        self,
+        mut self,
         operation: TransferOp,
         slices: &[TransferSlice],
         options: TransferOptions,
@@ -256,7 +292,7 @@ impl PeerOperation {
         {
             return Err(fenced());
         }
-        let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: the caller holds byte owners; this guard retains the
             // requester descriptor and its admission through native drain.
             unsafe {
@@ -265,6 +301,27 @@ impl PeerOperation {
                     .transfer(operation, &self.peer, slices, options, cancellation)
             }
         }));
+        // If a cached descriptor collided with a re-registered address at the
+        // same peer epoch, refresh the segment once and retry idempotent READs.
+        if operation == TransferOp::Read
+            && matches!(&result, Ok(Err(e)) if e.kind == ErrorKind::InvalidRequest)
+            && !cancellation.is_cancelled()
+            && let Ok(refreshed) = self.identity.refresh(&self.peer, options.deadline)
+        {
+            self.peer = refreshed;
+            result = catch_unwind(AssertUnwindSafe(|| {
+                // SAFETY: same retained byte owners and refreshed descriptor.
+                unsafe {
+                    self.identity.backend.transfer(
+                        operation,
+                        &self.peer,
+                        slices,
+                        options,
+                        cancellation,
+                    )
+                }
+            }));
+        }
         match result {
             Ok(result) if !matches!(&result, Err(e) if e.kind == ErrorKind::Unquiesced) => result,
             _ => {
