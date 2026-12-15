@@ -135,6 +135,7 @@ fn cpu_auto_backend_reads_and_writes_fragmented_bytes_and_drains() {
         inner: RegistrationInner::Orbite(RegistrationSet {
             transport: Arc::clone(&requester),
             regions: vec![local],
+            pinned: Vec::new(),
             cleanup_failed: false,
         }),
     };

@@ -61,7 +61,10 @@ impl Copies {
         to_device: bool,
     ) -> Result<Completion, TransferError> {
         let mut ranges = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut pinned = Vec::new();
+        let mut seen_imported = std::collections::HashSet::new();
+        let mut seen_pinned = std::collections::HashSet::new();
+        let mut seen_pools = std::collections::HashSet::new();
         for copy in copies {
             let (_, host) = hosts
                 .range(..=copy.host as u64)
@@ -69,39 +72,52 @@ impl Copies {
                 .ok_or_else(|| {
                     TransferError::new(ErrorKind::InvalidRequest, "missing pinned copy owner")
                 })?;
-            let memory = match host {
-                // SAFETY: submit's caller coordinates all aliases until drain.
+            match host {
                 LocalHost::Pinned(allocation) => {
-                    // SAFETY: the retained allocation backs this entire host range; its canonical
-                    // OrbiTE alias shares the access lock and the completion retains the loan.
-                    unsafe { allocation.orbite_memory() }.map_err(transfer_error)?
+                    if !allocation.contains(copy.host as u64, copy.size) {
+                        return Err(TransferError::new(
+                            ErrorKind::InvalidRequest,
+                            "local copy exceeds its pinned slot",
+                        ));
+                    }
+                    if seen_pools.insert(allocation.pool_id()) {
+                        self.transport.ensure_local_pool_slab(allocation)?;
+                    }
+                    if seen_pinned.insert(Arc::as_ptr(allocation) as usize) {
+                        pinned.push(Arc::clone(allocation));
+                    }
                 }
-                LocalHost::Imported(memory) => (*memory).clone(),
-            };
-            if (copy.host as u64)
-                .checked_add(copy.size as u64)
-                .is_none_or(|end| end > memory.base_address() + memory.len() as u64)
-            {
-                return Err(TransferError::new(
-                    ErrorKind::InvalidRequest,
-                    "local copy exceeds its pinned slot",
-                ));
-            }
-            if seen.insert(Arc::as_ptr(&memory) as usize) {
-                let length = memory.len();
-                ranges.push((memory, 0, length));
+                LocalHost::Imported(memory) => {
+                    if (copy.host as u64)
+                        .checked_add(copy.size as u64)
+                        .is_none_or(|end| end > memory.base_address() + memory.len() as u64)
+                    {
+                        return Err(TransferError::new(
+                            ErrorKind::InvalidRequest,
+                            "local copy exceeds its pinned slot",
+                        ));
+                    }
+                    if seen_imported.insert(Arc::as_ptr(memory) as usize) {
+                        let length = memory.len();
+                        ranges.push(((*memory).clone(), 0, length));
+                    }
+                }
             }
         }
-        let regions = self
-            .transport
-            .engine
-            .register_host_memory_batch(&ranges, orbite::Permission::LocalOnly)
-            .map_err(transfer_error)?;
+        let regions = if ranges.is_empty() {
+            Vec::new()
+        } else {
+            self.transport
+                .engine
+                .register_host_memory_batch(&ranges, orbite::Permission::LocalOnly)
+                .map_err(transfer_error)?
+        };
         let mut completion = Completion {
             native: None,
             registration: Some(RegistrationSet {
                 transport: self.transport.clone(),
                 regions,
+                pinned,
                 cleanup_failed: false,
             }),
             drained: false,
