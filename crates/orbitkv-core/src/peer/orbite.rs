@@ -270,7 +270,7 @@ impl TransferEngine {
             crate::transfer_engine::TransferOp::Read => TransferOp::Read,
             crate::transfer_engine::TransferOp::Write => TransferOp::Write,
         };
-        let mut batch = self
+        let batch = self
             .engine
             .submit_async(op, target, requests, None, remaining(deadline)?)
             .map_err(transfer_error)?;
