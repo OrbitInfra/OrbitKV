@@ -105,6 +105,14 @@ impl PinnedAllocation {
         Arc::as_ptr(&self.pool) as usize
     }
 
+    pub(crate) fn pool_id(&self) -> u64 {
+        self.pool.id
+    }
+
+    pub(crate) fn pool_offset(&self) -> usize {
+        self.allocation.offset_bytes as usize
+    }
+
     pub(crate) fn source_range(
         &self,
         host: NonNull<u8>,
@@ -188,6 +196,7 @@ pub(crate) struct PinnedMemoryPool {
     /// Backing pinned memory (handles mmap + cudaHostRegister)
     backing: Arc<PinnedMemory>,
     _local_pin: backend::PoolRegistration,
+    slab_memory: backend::MemoryRegistration,
     allocator: Mutex<ScaledOffsetAllocator>,
     allocatable_bytes: u64,
 }
@@ -280,6 +289,7 @@ impl PinnedMemoryPool {
             next_allocation_id: AtomicU64::new(1),
             backing,
             _local_pin: local_pin,
+            slab_memory: Default::default(),
             allocator: Mutex::new(allocator),
             allocatable_bytes,
         })

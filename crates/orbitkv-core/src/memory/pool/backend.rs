@@ -16,7 +16,49 @@ pub(super) fn pin(backing: &Arc<PinnedMemory>) -> Result<PoolRegistration, Strin
     .map_err(|error| error.to_string())
 }
 
+impl PinnedMemoryPool {
+    /// Returns the single canonical `orbite::HostMemory` covering the entire
+    /// backing slab of this pool so persistent `LocalOnly` slab registrations
+    /// and sub-range `RemoteRead` exports share the same OrbiTE owner without
+    /// `RegistrationConflict`.
+    ///
+    /// # Safety
+    /// Callers must retain the individual `PinnedAllocation`s covering every
+    /// in-flight sub-range through physical drain (and leak them on unquiesced
+    /// teardown) so allocator slots are never reused while DMA is active.
+    pub(crate) unsafe fn orbite_slab_memory(&self) -> orbite::Result<Arc<orbite::HostMemory>> {
+        let mut cached = self.slab_memory.lock();
+        if let Some(memory) = cached.upgrade() {
+            return Ok(memory);
+        }
+        // SAFETY: `self.backing` owns the physical mapping for the lifetime of
+        // the returned `HostMemory`, and `self._local_pin` retains the CUDA pin.
+        let memory = Arc::new(unsafe {
+            orbite::HostMemory::from_cuda_registered_parts(
+                self.backing.as_non_null(),
+                self.backing.size(),
+                self.backing.clone(),
+                self._local_pin.clone(),
+            )?
+        });
+        *cached = Arc::downgrade(&memory);
+        Ok(memory)
+    }
+}
+
 impl PinnedAllocation {
+    /// Returns the canonical pool-wide `orbite::HostMemory` backing this
+    /// allocation, used by `TransferEngine` for zero-syscall persistent
+    /// `LocalOnly` slab reuse and conflict-free sub-range `RemoteRead` exports.
+    ///
+    /// # Safety
+    /// Callers must retain this `Arc<PinnedAllocation>` through physical drain
+    /// and coordinate external CPU/CUDA accesses on its sub-range.
+    pub(crate) unsafe fn orbite_pool_slab(&self) -> orbite::Result<Arc<orbite::HostMemory>> {
+        // SAFETY: forwarded to `PinnedMemoryPool::orbite_slab_memory`.
+        unsafe { self.pool.orbite_slab_memory() }
+    }
+
     /// Shares this allocation and its access lock with OrbiTE registrations.
     /// Retaining the returned memory keeps this exact allocator slot occupied,
     /// even after the allocator, registration or batch handle is dropped.

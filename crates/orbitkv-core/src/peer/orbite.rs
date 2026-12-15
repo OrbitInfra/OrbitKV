@@ -1,10 +1,12 @@
 mod local;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 use orbite::{
     BatchState, EngineConfig, Error, Permission, RegisteredMemory, TransferEngine as NativeEngine,
@@ -64,6 +66,10 @@ pub struct TransferEngine {
     files_enabled: bool,
     pub(super) payload: Transport,
     drained: AtomicBool,
+    /// Persistent `LocalOnly` registrations keyed by `PinnedMemoryPool::id` so
+    /// hot-path SSD I/O, peer READs, and local GPU copies never pay per-transfer
+    /// `register_host_memory` / `unregister_memory` overhead.
+    local_pool_slabs: Mutex<HashMap<u64, RegisteredMemory>>,
     #[cfg(test)]
     pub(crate) control: Option<Arc<crate::peer::restore::tests::Control>>,
 }
@@ -73,6 +79,10 @@ pub struct TransferEngine {
 pub(crate) struct RegistrationSet {
     transport: Arc<TransferEngine>,
     regions: Vec<RegisteredMemory>,
+    /// Retained pinned allocations ensuring allocator slots stay occupied
+    /// through physical drain (and leak on unquiesced teardown) even when
+    /// backed by a persistent pool-wide `LocalOnly` slab registration.
+    pinned: Vec<Arc<PinnedAllocation>>,
     cleanup_failed: bool,
 }
 
@@ -101,6 +111,7 @@ impl Drop for RegistrationSet {
             std::mem::forget((
                 Arc::clone(&self.transport),
                 std::mem::take(&mut self.regions),
+                std::mem::take(&mut self.pinned),
             ));
         }
     }
@@ -168,7 +179,9 @@ impl TransferEngine {
         config.max_registered_regions = 4096;
         config.max_registered_bytes = usize::try_from(pool_bytes)
             .map_err(|_| "pool exceeds addressable bytes")?
-            .checked_add(2 << 30) // Persistent GPU registrations share this headroom.
+            // Persistent LocalOnly pool slabs + concurrent RemoteRead exports + 2 GiB GPU headroom.
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(2 << 30))
             .ok_or("registration budget overflow")?;
         config.max_batch_requests = MAX_BATCH_REQUESTS;
         config.max_inflight_batches = 32;
@@ -218,6 +231,7 @@ impl TransferEngine {
             files_enabled: storage.is_some(),
             payload,
             drained: AtomicBool::new(false),
+            local_pool_slabs: Mutex::new(HashMap::new()),
             #[cfg(test)]
             control: None,
         })
@@ -302,21 +316,87 @@ impl TransferEngine {
         finish_batch(batch, report, total, cancelled)
     }
 
+    /// Ensures the backing slab of `allocation`'s `PinnedMemoryPool` has a
+    /// persistent `LocalOnly` registration on this engine.
+    #[allow(
+        clippy::mem_forget,
+        reason = "failed duplicate unregister must retain the native registration"
+    )]
+    pub(super) fn ensure_local_pool_slab(
+        &self,
+        allocation: &Arc<PinnedAllocation>,
+    ) -> Result<(), TransferError> {
+        let pool_id = allocation.pool_id();
+        if self.local_pool_slabs.lock().contains_key(&pool_id) {
+            return Ok(());
+        }
+        // SAFETY: every caller retains the `Arc<PinnedAllocation>` covering its
+        // active sub-range through physical drain (and leaks it on unquiesced
+        // teardown), and `TransferEngine::shutdown` unregisters cached slabs
+        // only after `engine.close()` drains all transfers.
+        let memory = unsafe { allocation.orbite_pool_slab() }.map_err(transfer_error)?;
+        let length = memory.len();
+        let region = self
+            .engine
+            .register_host_memory(memory, 0, length, Permission::LocalOnly)
+            .map_err(transfer_error)?;
+        let duplicate = {
+            let mut slabs = self.local_pool_slabs.lock();
+            if slabs.contains_key(&pool_id) {
+                Some(region)
+            } else {
+                slabs.insert(pool_id, region);
+                None
+            }
+        };
+        if let Some(region) = duplicate {
+            // Another thread won the cold-path insert; drop our extra reference.
+            if let Err(error) = self.engine.unregister_memory(&region) {
+                log::warn!(
+                    "Retaining duplicate local pool slab reference after unregister error: {error}"
+                );
+                std::mem::forget(region);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn register<'a>(
         self: &Arc<Self>,
         allocations: impl Iterator<Item = &'a Arc<PinnedAllocation>>,
         permission: Permission,
     ) -> Result<RegistrationSet, TransferError> {
         let mut seen = HashSet::new();
-        let ranges = allocations
+        let unique: Vec<Arc<PinnedAllocation>> = allocations
             .filter(|allocation| seen.insert(Arc::as_ptr(allocation) as usize))
+            .cloned()
+            .collect();
+        if permission == Permission::LocalOnly {
+            let mut seen_pools = HashSet::new();
+            for allocation in &unique {
+                if seen_pools.insert(allocation.pool_id()) {
+                    self.ensure_local_pool_slab(allocation)?;
+                }
+            }
+            return Ok(RegistrationSet {
+                transport: Arc::clone(self),
+                regions: Vec::new(),
+                pinned: unique,
+                cleanup_failed: false,
+            });
+        }
+        let ranges = unique
+            .iter()
             .map(|allocation| {
-                // SAFETY: sealed source blocks are immutable. Requester ranges
-                // are newly allocated and handed exclusively to the READ owner.
-                // All aliases use the allocation's canonical shared access lock.
-                let memory = unsafe { allocation.orbite_memory() }.map_err(transfer_error)?;
-                let length = memory.len();
-                Ok((memory, 0, length))
+                // SAFETY: sealed source blocks are immutable and retained in
+                // `RegistrationSet::pinned` through unregister/drain. Sharing
+                // the pool's canonical slab `HostMemory` avoids registration
+                // conflicts with persistent `LocalOnly` pool slabs.
+                let memory = unsafe { allocation.orbite_pool_slab() }.map_err(transfer_error)?;
+                let length = usize::try_from(allocation.size_bytes()).map_err(|_| {
+                    TransferError::new(ErrorKind::InvalidRequest, "allocation length overflow")
+                })?;
+                Ok((memory, allocation.pool_offset(), length))
             })
             .collect::<Result<Vec<_>, TransferError>>()?;
         let regions = self
@@ -326,6 +406,7 @@ impl TransferEngine {
         Ok(RegistrationSet {
             transport: Arc::clone(self),
             regions,
+            pinned: unique,
             cleanup_failed: false,
         })
     }
@@ -431,6 +512,7 @@ impl TransferEngine {
             inner: RegistrationInner::Orbite(RegistrationSet {
                 transport: self,
                 regions,
+                pinned: Vec::new(),
                 cleanup_failed: false,
             }),
         })
@@ -678,6 +760,10 @@ impl TransferEngine {
         result
     }
 
+    #[allow(
+        clippy::mem_forget,
+        reason = "failed slab unregister on shutdown must retain backing and admission"
+    )]
     pub fn shutdown(&self, deadline: Instant) -> Result<(), TransferError> {
         if self.drained.load(Ordering::Acquire) {
             return Ok(());
@@ -685,6 +771,16 @@ impl TransferEngine {
         self.engine
             .close(deadline.saturating_duration_since(Instant::now()))
             .map_err(transfer_error)?;
+        let mut slabs: Vec<RegisteredMemory> = self
+            .local_pool_slabs
+            .lock()
+            .drain()
+            .map(|(_, region)| region)
+            .collect();
+        if let Err(error) = self.unregister_regions(&mut slabs) {
+            std::mem::forget(slabs);
+            return Err(error);
+        }
         self.drained.store(true, Ordering::Release);
         Ok(())
     }
