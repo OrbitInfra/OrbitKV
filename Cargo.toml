@@ -13,7 +13,7 @@ resolver = "2"
 
 [workspace.package]
 publish = false
-version = "0.1.0-beta.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -118,10 +118,6 @@ todo = "warn"
 unnecessary_wraps = "warn"
 useless_transmute = "warn"
 undocumented_unsafe_blocks = "warn"
-
-[patch.crates-io]
-orbite = { git = "https://github.com/OrbitInfra/OrbiTE.git", rev = "78e773d4c2e686d841836c51033c40d6525bc922" }
-orbit-rdma = { git = "https://github.com/OrbitInfra/OrbitRDMA.git", rev = "d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6" }
 
 [workspace.lints.rust]
 elided_lifetimes_in_paths = "warn"

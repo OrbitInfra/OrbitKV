@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/OrbitInfra/OrbitKV/actions/workflows/ci.yml"><img src="https://github.com/OrbitInfra/OrbitKV/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://pypi.org/project/orbitkv/0.1.0b1/"><img src="https://img.shields.io/badge/PyPI-0.1.0b1-203b30" alt="OrbitKV 0.1.0b1 on PyPI" /></a>
+  <a href="https://pypi.org/project/orbitkv/0.1.0/"><img src="https://img.shields.io/badge/PyPI-0.1.0-203b30" alt="OrbitKV 0.1.0 on PyPI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-203b30" alt="Apache 2.0 license" /></a>
 </p>
 
@@ -24,9 +24,10 @@ OrbitKV keeps reusable KV for prefixes, documents and conversations beyond GPU m
 in DRAM, local SSD and peer hosts, for vLLM and SGLang. A Rust Cache Manager owns
 identity, placement and leases. [OrbiTE](https://github.com/OrbitInfra/OrbiTE) is the
 high-performance transfer engine for local cache copies, storage I/O and peer reads.
-On `main`, OrbitKV integrates the refactored **OrbitRDMA 0.4.0 / OrbiTE** stack
-(0-RTT persistent slab RDMA, shared-read DRAM leases, bounded `io_uring` ring
-pooling, and warm peer descriptor caching) and Managers can share an SSD root and
+On `0.1.0`, OrbitKV integrates the refactored **OrbitRDMA 0.4.0 / OrbiTE 0.1.0** stack
+(0-RTT persistent slab RDMA, persistent `LocalOnly` `PinnedMemoryPool` slabs, shared-read
+DRAM leases, bounded `io_uring` ring pooling, and warm peer descriptor caching) and Managers
+can share an SSD root and
 [release a partition’s capacity while its Manager continues serving DRAM](docs/storage-persistence.md#relinquish-a-live-partition).
 
 <picture>
@@ -37,13 +38,13 @@ pooling, and warm peer descriptor caching) and Managers can share an SSD root an
 ## Quick start
 
 On a Linux CUDA 13 host, choose one engine per Python environment. This example
-installs the published beta with vLLM. For SGLang, select `orbitkv[sglang]==0.1.0b1`
+installs the published release with vLLM. For SGLang, select `orbitkv[sglang]==0.1.0`
 in a separate environment. See the [prerequisites and restart hit check](docs/single-node.md).
 
 ```bash
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-uv pip install --torch-backend=cu130 'orbitkv[vllm]==0.1.0b1'
+uv pip install --torch-backend=cu130 'orbitkv[vllm]==0.1.0'
 orbitkv-cache-manager --addr 127.0.0.1:50055 --http-addr 127.0.0.1:9091 --pool-size 8gb
 ```
 

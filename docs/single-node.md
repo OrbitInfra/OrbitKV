@@ -26,7 +26,7 @@ export ORBITKV_MODEL=/absolute/path/to/immutable-model
 
 ## Install and start the common manager
 
-The engine commands below install the [published beta](https://pypi.org/project/orbitkv/0.1.0b1/).
+The engine commands below install the [published release](https://pypi.org/project/orbitkv/0.1.0/).
 The wheel contains the native client and the Manager. Install the same build in
 both environments if you run them separately.
 
@@ -77,7 +77,7 @@ Manager and keep it running during engine restarts.
 ```bash
 uv venv .venv/vllm-release --python 3.11
 uv pip install --python .venv/vllm-release/bin/python 'vllm==0.33.0' --torch-backend=cu130
-uv pip install --python .venv/vllm-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0b1}"
+uv pip install --python .venv/vllm-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0}"
 ```
 
 Start the Manager in its own terminal:
@@ -141,7 +141,7 @@ Use a separate environment, with no other engine occupying the GPU:
 ```bash
 uv venv .venv/sglang-release --python 3.11
 uv pip install --python .venv/sglang-release/bin/python 'sglang==0.5.23' --torch-backend=cu130
-uv pip install --python .venv/sglang-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0b1}"
+uv pip install --python .venv/sglang-release/bin/python "${ORBITKV_PACKAGE:-orbitkv==0.1.0}"
 ```
 
 If no Manager is running, start one from this environment in its own terminal:

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "orbitkv"
-version = "0.1.0b1"
+version = "0.1.0"
 description = "OrbitKV is a High Performance KV Cache System for LLM Inference."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -138,7 +138,7 @@ known_first_party = ["orbitkv", "benches", "tests"]
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 version_scheme = "semver"
 version_files = ["pyproject.toml:^version", "../Cargo.toml:^version"]
 tag_format = "v$version"
