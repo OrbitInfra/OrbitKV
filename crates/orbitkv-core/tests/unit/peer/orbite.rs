@@ -630,10 +630,10 @@ fn persistent_local_pool_slab_reuses_registration_and_coexists_with_remote_read(
         .unwrap();
     assert_eq!(peer.regions().len(), 1);
     assert_eq!(
-        peer.regions()[0].base_address,
+        peer.regions()[0].base_address(),
         first.as_non_null().as_ptr() as usize as u64
     );
-    assert_eq!(peer.regions()[0].length, 4096);
+    assert_eq!(peer.regions()[0].len(), 4096);
 
     drop(exported);
     assert_eq!(engine.engine.stats().unwrap().retained_regions, 1);
