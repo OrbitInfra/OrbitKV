@@ -1,8 +1,12 @@
 # OrbitKV transport architecture
 
 OrbiTE is OrbitKV’s high-performance transfer engine. It handles local GPU↔DRAM
-copies, SSD file vectors and peer READs. OrbitKV owns state compatibility, placement, grants, extents and GPU codec
-compute. Live P/D uses the inference engine's native transport independently.
+copies, SSD file vectors (backed by bounded `io_uring` ring pooling and optional
+cuFile GDS) and peer READs (backed by TCP or OrbitRDMA 0.4.0's 0-RTT persistent
+slab RDMA, with warm peer descriptor caching in `PeerIdentity` to avoid
+per-transfer `Describe` round-trips). OrbitKV owns state compatibility,
+placement, grants, extents and GPU codec compute. Live P/D uses the inference
+engine's native transport independently.
 
 CPU/TCP, Linux io_uring and CUDA-shim controls are CI evidence. **Every current
 GPU, RDMA, GDS and installed profile requires hardware re-qualification.**

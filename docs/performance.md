@@ -1,7 +1,11 @@
 # Performance and benchmarks
 
 Current OrbiTE GPU, RDMA, GDS and installed profiles are **unqualified**.
-CPU/TCP, io_uring and CUDA-shim controls are CI evidence. A faster component
+CPU/TCP, io_uring and CUDA-shim controls are CI evidence. On `main`, the data
+path adopts OrbitRDMA 0.4.0 / OrbiTE 0-RTT persistent slab RDMA, shared-read
+DRAM range leases, pooled `io_uring` rings, and warm `PeerIdentity` descriptor
+caching; these architectural latency and contention reductions still await
+physical NVIDIA GPU / RNIC / NVMe benchmark runs. A faster component
 or a successful byte fixture is not an end-to-end serving advantage. Use
 [compatibility](compatibility.md) for current boundaries and the
 [completion plan](completion-plan.md) for the product qualification sequence.

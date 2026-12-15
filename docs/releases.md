@@ -13,6 +13,20 @@ Changes below apply to the next pre-release; nothing new is published by this PR
 
 ## Next pre-release (unreleased)
 
+### OrbitRDMA 0.4.0 & OrbiTE 0-RTT slab integration
+
+- Upgraded `orbitkv-core` to the refactored **OrbiTE + OrbitRDMA 0.4.0** stack,
+  enabling default 0-RTT persistent slab RDMA (`RdmaSecurityMode::PersistentSlab`),
+  lock-free per-lane `CqGroup` workers, shared-read / exclusive-write DRAM range
+  leases, and bounded `io_uring` ring pooling (`MAX_POOLED_RINGS = 16`).
+- Cached warm peer descriptors in `PeerIdentity::open()` (with single-retry
+  refresh on `InvalidRequest` for idempotent `READ`s), eliminating per-transfer
+  blocking TCP `Describe` RPCs under lock on warm peer reads and GPU restores.
+- Streamlined `orbitkv-core`'s OrbiTE adapter (`transfer_requests`) to direct
+  `Condvar`-backed `batch.wait()` completion handling.
+- Physical NVIDIA GPU / RNIC / NVMe qualification on the upgraded stack remains
+  pending hardware runs.
+
 ### Shared SSD namespace partitions
 
 Managers can use `--ssd-shared-namespace` with a persistent SSD root. Rust
