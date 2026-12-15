@@ -24,7 +24,10 @@ OrbitKV keeps reusable KV for prefixes, documents and conversations beyond GPU m
 in DRAM, local SSD and peer hosts, for vLLM and SGLang. A Rust Cache Manager owns
 identity, placement and leases. [OrbiTE](https://github.com/OrbitInfra/OrbiTE) is the
 high-performance transfer engine for local cache copies, storage I/O and peer reads.
-On `main`, Managers can share an SSD root and [release a partition’s capacity while its Manager continues serving DRAM](docs/storage-persistence.md#relinquish-a-live-partition).
+On `main`, OrbitKV integrates the refactored **OrbitRDMA 0.4.0 / OrbiTE** stack
+(0-RTT persistent slab RDMA, shared-read DRAM leases, bounded `io_uring` ring
+pooling, and warm peer descriptor caching) and Managers can share an SSD root and
+[release a partition’s capacity while its Manager continues serving DRAM](docs/storage-persistence.md#relinquish-a-live-partition).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/_static/architecture-dark.svg" />

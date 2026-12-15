@@ -41,7 +41,10 @@ transfer engine that moves KV data between those tiers and GPU memory.
 - **Keep ownership explicit.** Sources, destinations and registrations stay owned
   until physical drain. A timeout never permits reuse of their bytes.
 - **Transfer KV data with OrbiTE.** One engine handles local GPU↔DRAM copies, SSD
-  transfers and peer reads. vLLM and SGLang retain scheduling, GPU allocation and native P/D.
+  transfers (with pooled `io_uring` rings and optional cuFile GDS) and peer reads
+  (with 0-RTT persistent slab RDMA over OrbitRDMA 0.4.0, shared-read DRAM leases,
+  and warm peer descriptor caching). vLLM and SGLang retain scheduling, GPU
+  allocation and native P/D.
 
 See [features and limits](features.md) and the [engine support matrix](compatibility.md).
 The current adapters target **vLLM 0.33.0** (V1 single-group or Full + SWA) and
