@@ -270,85 +270,17 @@ impl TransferEngine {
             crate::transfer_engine::TransferOp::Read => TransferOp::Read,
             crate::transfer_engine::TransferOp::Write => TransferOp::Write,
         };
-        let mut batch = self
+        let batch = self
             .engine
             .submit_async(op, target, requests, None, remaining(deadline)?)
             .map_err(transfer_error)?;
         let mut cancelled = false;
-        loop {
+        let report = loop {
             if cancellation.is_cancelled() && !cancelled {
                 // Unsupported running cancellation still requires drain; queued
                 // physical owners have received cancellation before this returns.
                 let _ = batch.cancel_all();
                 cancelled = true;
-            }
-            let status = batch
-                .status()
-                .map_err(|e| TransferError::new(ErrorKind::Unquiesced, e.to_string()))?;
-            let terminal = match status.state {
-                BatchState::Open | BatchState::Pending => false,
-                BatchState::Completed | BatchState::Failed | BatchState::Cancelled => true,
-                _ => {
-                    return Err(TransferError::new(
-                        ErrorKind::Unquiesced,
-                        "unknown OrbiTE batch state is not a drain receipt",
-                    ));
-                }
-            };
-            if terminal {
-                if !status.locally_drained {
-                    return Err(TransferError::new(
-                        ErrorKind::Unquiesced,
-                        "OrbiTE physical owners remain active",
-                    ));
-                }
-                let submissions = batch
-                    .submissions()
-                    .map_err(|e| TransferError::new(ErrorKind::Unquiesced, e.to_string()))?;
-                // Per-task bytes can alias a merged physical owner. Only the
-                // submission report is additive across public descriptors.
-                let bytes = submissions
-                    .iter()
-                    .map(|report| report.transferred_bytes)
-                    .sum::<usize>();
-                let failure = submissions
-                    .iter()
-                    .find_map(|report| report.failure.as_ref())
-                    .map(|failure| {
-                        if failure.remote_effect != orbite::RemoteEffect::None {
-                            TransferError::new(
-                                ErrorKind::Unquiesced,
-                                "OrbiTE remote WRITE effect is unknown",
-                            )
-                        } else {
-                            transfer_error_ref(&failure.error)
-                        }
-                    });
-                batch
-                    .free()
-                    .map_err(|e| TransferError::new(ErrorKind::Unquiesced, e.to_string()))?;
-                if let Some(error) = failure {
-                    return Err(error);
-                }
-                if cancelled {
-                    return Err(TransferError::new(
-                        ErrorKind::Cancelled,
-                        "transfer cancelled after drain",
-                    ));
-                }
-                if status.state != BatchState::Completed {
-                    return Err(TransferError::new(
-                        ErrorKind::Backend,
-                        "OrbiTE batch did not complete successfully",
-                    ));
-                }
-                if bytes != total {
-                    return Err(TransferError::new(
-                        ErrorKind::Backend,
-                        "OrbiTE returned incomplete bytes",
-                    ));
-                }
-                return Ok(bytes);
             }
             let Ok(wait) = remaining(deadline) else {
                 let _ = batch.cancel_all();
@@ -359,13 +291,15 @@ impl TransferEngine {
                     "OrbiTE deadline expired before physical drain",
                 ));
             };
-            match batch.wait(wait.min(Duration::from_millis(5))) {
-                Ok(_) | Err(Error::Timeout) => {}
+            match batch.wait(wait.min(Duration::from_millis(25))) {
+                Ok(report) => break report,
+                Err(Error::Timeout) => {}
                 Err(error) => {
                     return Err(TransferError::new(ErrorKind::Unquiesced, error.to_string()));
                 }
             }
-        }
+        };
+        finish_batch(batch, report, total, cancelled)
     }
 
     pub(super) fn register<'a>(
@@ -564,7 +498,6 @@ impl TransferEngine {
             return unsafe { control.transfer(operation, peer, slices, options, cancellation) };
         }
 
-        validate_profile(slices)?;
         if peer.owner_epoch != self.epoch {
             return Err(TransferError::new(
                 ErrorKind::InvalidRequest,
@@ -809,6 +742,73 @@ impl From<crate::transfer_engine::Permission> for Permission {
         }
     }
 }
+fn finish_batch(
+    mut batch: orbite::Batch,
+    status: orbite::BatchStatus,
+    total: usize,
+    cancelled: bool,
+) -> Result<usize, TransferError> {
+    if !matches!(
+        status.state,
+        BatchState::Completed | BatchState::Failed | BatchState::Cancelled
+    ) {
+        return Err(TransferError::new(
+            ErrorKind::Unquiesced,
+            "unknown OrbiTE batch state is not a drain receipt",
+        ));
+    }
+    if !status.locally_drained {
+        return Err(TransferError::new(
+            ErrorKind::Unquiesced,
+            "OrbiTE physical owners remain active",
+        ));
+    }
+    let submissions = batch
+        .submissions()
+        .map_err(|e| TransferError::new(ErrorKind::Unquiesced, e.to_string()))?;
+    // Per-task bytes can alias a merged physical owner. Only the
+    // submission report is additive across public descriptors.
+    let bytes: usize = submissions.iter().map(|r| r.transferred_bytes).sum();
+    let failure = submissions
+        .iter()
+        .find_map(|r| r.failure.as_ref())
+        .map(|f| {
+            if f.remote_effect != orbite::RemoteEffect::None {
+                TransferError::new(
+                    ErrorKind::Unquiesced,
+                    "OrbiTE remote WRITE effect is unknown",
+                )
+            } else {
+                transfer_error_ref(&f.error)
+            }
+        });
+    batch
+        .free()
+        .map_err(|e| TransferError::new(ErrorKind::Unquiesced, e.to_string()))?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if cancelled {
+        return Err(TransferError::new(
+            ErrorKind::Cancelled,
+            "transfer cancelled after drain",
+        ));
+    }
+    if status.state != BatchState::Completed {
+        return Err(TransferError::new(
+            ErrorKind::Backend,
+            "OrbiTE batch did not complete successfully",
+        ));
+    }
+    if bytes != total {
+        return Err(TransferError::new(
+            ErrorKind::Backend,
+            "OrbiTE returned incomplete bytes",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn validate_profile(slices: &[TransferSlice]) -> Result<usize, TransferError> {
     if slices.len() > MAX_BATCH_REQUESTS {
         return Err(TransferError::new(
